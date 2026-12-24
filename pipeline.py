@@ -366,7 +366,8 @@ class HeightMapping:
     @property
     def sea_level_in_game_m(self) -> float | None:
         """Where real-world sea level (0 m) lands in editor height, if on the map."""
-        return -self.base_m if self.min_m <= 0.0 else None
+        # "0.0 -" rather than unary minus: a base of exactly 0 must not print as -0.0.
+        return 0.0 - self.base_m if self.min_m <= 0.0 else None
 
 
 def compute_height_mapping(elev: np.ndarray, mode: str = TRUE_SCALE,

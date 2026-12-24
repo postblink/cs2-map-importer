@@ -145,6 +145,14 @@ def test_sea_level_reported_only_when_on_map():
     assert inland.sea_level_in_game_m is None
 
 
+def test_sea_level_at_base_zero_is_not_negative_zero():
+    """A coast whose lowest point is exactly 0 m used to report "-0.0 m"."""
+    mapping = p.compute_height_mapping(np.array([[0.0, 50.0]], dtype=np.float32))
+    meta = p.format_meta(p.Location(1.0, 2.0, "coast"), mapping,
+                         p.output_paths(p.Path("base"), "coast"))
+    assert "real sea level sits at 0.0 m editor height" in meta
+
+
 def test_slugify():
     assert p.slugify("São Paulo, Brazil") == "sao_paulo_brazil"
     assert p.slugify("   ") == "map"
