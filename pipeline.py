@@ -50,7 +50,7 @@ import resolver
 APP_NAME = "CS2-Map-Importer"
 APP_VERSION = "1.0"
 # Nominatim and the OSM tile servers require a User-Agent that identifies the app.
-USER_AGENT = f"{APP_NAME}/{APP_VERSION} (+https://github.com/postblink/dev-projects)"
+USER_AGENT = f"{APP_NAME}/{APP_VERSION} (+https://github.com/postblink/cs2-map-importer)"
 
 NOMINATIM_URL = "https://nominatim.openstreetmap.org/search"
 TERRARIUM_URL = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"
