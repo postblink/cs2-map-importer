@@ -50,7 +50,7 @@ import resolver
 APP_NAME = "CS2-Map-Importer"
 APP_VERSION = "1.0"
 # Nominatim and the OSM tile servers require a User-Agent that identifies the app.
-USER_AGENT = f"{APP_NAME}/{APP_VERSION} (+https://github.com/postblink/dev-projects)"
+USER_AGENT = f"{APP_NAME}/{APP_VERSION} (+https://github.com/postblink/cs2-map-importer)"
 
 NOMINATIM_URL = "https://nominatim.openstreetmap.org/search"
 TERRARIUM_URL = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"
@@ -261,7 +261,8 @@ def fetch_tile(session: requests.Session, url_template: str, z: int, x: int, y: 
             last_exc = exc
         except requests.RequestException as exc:
             last_exc = exc
-        time.sleep(1.5 * 2 ** attempt)
+        if attempt < RETRIES - 1:
+            time.sleep(1.5 * 2 ** attempt)
 
     if isinstance(last_exc, requests.Timeout):
         raise NetworkError(f"Timed out downloading map tiles ({url}). "
@@ -285,10 +286,16 @@ def fetch_mosaic(session: requests.Session, url_template: str, zoom: int,
     with ThreadPoolExecutor(max_workers=workers) as pool:
         futures = {pool.submit(fetch_tile, session, url_template, zoom, tx, ty, cache_dir):
                    (tx, ty) for tx, ty in coords}
-        for done, fut in enumerate(as_completed(futures), start=1):
-            tiles[futures[fut]] = fut.result()  # re-raises NetworkError
-            progress(p_start + (p_end - p_start) * done / len(coords),
-                     f"{label}: {done}/{len(coords)} tiles")
+        try:
+            for done, fut in enumerate(as_completed(futures), start=1):
+                tiles[futures[fut]] = fut.result()  # re-raises NetworkError
+                progress(p_start + (p_end - p_start) * done / len(coords),
+                         f"{label}: {done}/{len(coords)} tiles")
+        except BaseException:
+            # One tile failing fails the run, so drop the tiles still queued instead
+            # of retrying each of them before the error can be reported.
+            pool.shutdown(wait=False, cancel_futures=True)
+            raise
     return tiles, cols.start, rows.start
 
 
@@ -359,7 +366,8 @@ class HeightMapping:
     @property
     def sea_level_in_game_m(self) -> float | None:
         """Where real-world sea level (0 m) lands in editor height, if on the map."""
-        return -self.base_m if self.min_m <= 0.0 else None
+        # "0.0 -" rather than unary minus: a base of exactly 0 must not print as -0.0.
+        return 0.0 - self.base_m if self.min_m <= 0.0 else None
 
 
 def compute_height_mapping(elev: np.ndarray, mode: str = TRUE_SCALE,

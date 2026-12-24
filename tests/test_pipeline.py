@@ -60,6 +60,39 @@ def test_box_is_centred_on_point():
     assert ((x0 + x1) / 2, (y0 + y1) / 2) == pytest.approx(p.lonlat_to_global_px(lat, lon, 13))
 
 
+# ---------------------------------------------------------------- fetching
+
+def test_failed_tile_stops_the_remaining_downloads(monkeypatch):
+    """A dead connection must surface after one tile's retries, not after all of them."""
+    import threading
+
+    import requests
+
+    calls = []
+
+    class DeadSession:
+        def get(self, url, timeout=None):
+            calls.append(url)
+            threading.Event().wait(0.002)  # let the main thread see the first failure
+            raise requests.ConnectionError("network is down")
+
+    sleeps = []
+    monkeypatch.setattr(p.time, "sleep", sleeps.append)
+    box = p.playable_box_px(47.0, 8.0, p.OVERLAY_ZOOM)
+    cols, rows = p.tile_range(box)
+    total = len(cols) * len(rows)
+    assert total > 50
+
+    with pytest.raises(p.NetworkError):
+        p.fetch_mosaic(DeadSession(), p.OSM_TILE_URL, p.OVERLAY_ZOOM, box, p.OVERLAY_WORKERS,
+                       None, lambda f, m: None, 0.0, 1.0, "Street overlay")
+
+    # Only tiles already in flight may finish their retries; the queue is dropped.
+    assert len(calls) < total * p.RETRIES / 3
+    # No back-off after the final attempt: nothing is retried after it.
+    assert max(sleeps) < 1.5 * 2 ** (p.RETRIES - 1)
+
+
 # ---------------------------------------------------------------- elevation math
 
 def encode_terrarium(metres: np.ndarray) -> np.ndarray:
@@ -110,6 +143,14 @@ def test_sea_level_reported_only_when_on_map():
     assert coast.sea_level_in_game_m == pytest.approx(20.0)
     inland = p.compute_height_mapping(np.array([[300.0, 400.0]], dtype=np.float32))
     assert inland.sea_level_in_game_m is None
+
+
+def test_sea_level_at_base_zero_is_not_negative_zero():
+    """A coast whose lowest point is exactly 0 m used to report "-0.0 m"."""
+    mapping = p.compute_height_mapping(np.array([[0.0, 50.0]], dtype=np.float32))
+    meta = p.format_meta(p.Location(1.0, 2.0, "coast"), mapping,
+                         p.output_paths(p.Path("base"), "coast"))
+    assert "real sea level sits at 0.0 m editor height" in meta
 
 
 def test_slugify():
