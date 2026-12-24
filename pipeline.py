@@ -261,7 +261,8 @@ def fetch_tile(session: requests.Session, url_template: str, z: int, x: int, y: 
             last_exc = exc
         except requests.RequestException as exc:
             last_exc = exc
-        time.sleep(1.5 * 2 ** attempt)
+        if attempt < RETRIES - 1:
+            time.sleep(1.5 * 2 ** attempt)
 
     if isinstance(last_exc, requests.Timeout):
         raise NetworkError(f"Timed out downloading map tiles ({url}). "
@@ -285,10 +286,16 @@ def fetch_mosaic(session: requests.Session, url_template: str, zoom: int,
     with ThreadPoolExecutor(max_workers=workers) as pool:
         futures = {pool.submit(fetch_tile, session, url_template, zoom, tx, ty, cache_dir):
                    (tx, ty) for tx, ty in coords}
-        for done, fut in enumerate(as_completed(futures), start=1):
-            tiles[futures[fut]] = fut.result()  # re-raises NetworkError
-            progress(p_start + (p_end - p_start) * done / len(coords),
-                     f"{label}: {done}/{len(coords)} tiles")
+        try:
+            for done, fut in enumerate(as_completed(futures), start=1):
+                tiles[futures[fut]] = fut.result()  # re-raises NetworkError
+                progress(p_start + (p_end - p_start) * done / len(coords),
+                         f"{label}: {done}/{len(coords)} tiles")
+        except BaseException:
+            # One tile failing fails the run, so drop the tiles still queued instead
+            # of retrying each of them before the error can be reported.
+            pool.shutdown(wait=False, cancel_futures=True)
+            raise
     return tiles, cols.start, rows.start
 
 

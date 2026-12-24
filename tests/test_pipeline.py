@@ -60,6 +60,39 @@ def test_box_is_centred_on_point():
     assert ((x0 + x1) / 2, (y0 + y1) / 2) == pytest.approx(p.lonlat_to_global_px(lat, lon, 13))
 
 
+# ---------------------------------------------------------------- fetching
+
+def test_failed_tile_stops_the_remaining_downloads(monkeypatch):
+    """A dead connection must surface after one tile's retries, not after all of them."""
+    import threading
+
+    import requests
+
+    calls = []
+
+    class DeadSession:
+        def get(self, url, timeout=None):
+            calls.append(url)
+            threading.Event().wait(0.002)  # let the main thread see the first failure
+            raise requests.ConnectionError("network is down")
+
+    sleeps = []
+    monkeypatch.setattr(p.time, "sleep", sleeps.append)
+    box = p.playable_box_px(47.0, 8.0, p.OVERLAY_ZOOM)
+    cols, rows = p.tile_range(box)
+    total = len(cols) * len(rows)
+    assert total > 50
+
+    with pytest.raises(p.NetworkError):
+        p.fetch_mosaic(DeadSession(), p.OSM_TILE_URL, p.OVERLAY_ZOOM, box, p.OVERLAY_WORKERS,
+                       None, lambda f, m: None, 0.0, 1.0, "Street overlay")
+
+    # Only tiles already in flight may finish their retries; the queue is dropped.
+    assert len(calls) < total * p.RETRIES / 3
+    # No back-off after the final attempt: nothing is retried after it.
+    assert max(sleeps) < 1.5 * 2 ** (p.RETRIES - 1)
+
+
 # ---------------------------------------------------------------- elevation math
 
 def encode_terrarium(metres: np.ndarray) -> np.ndarray:
